@@ -256,7 +256,7 @@
     <div class="glogo" id="gateFallback" style="display:none"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/></svg></div>
     <h1>Baustellen-Zentrale</h1>
     <p>Bitte Zugangscode eingeben</p>
-    <input id="codeIn" class="code-in" type="tel" inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="off">
+    <input id="codeIn" class="code-in" type="tel" inputmode="numeric" maxlength="12" placeholder="••••" autocomplete="off">
     <button class="gate-btn" id="codeBtn">Anmelden</button>
     <div class="gate-err" id="codeErr"></div>
   </div>
@@ -325,12 +325,34 @@ const CONFIG = {
   PLAN_URL: "https://hook.eu2.make.com/rh4trtwbt6iti8efl5tseygomjs7j917",
   DEL_URL:  "https://hook.eu2.make.com/lph662moo1sopvj5k9u96b0w1gulb9qc",
   MAT_URL:  "https://hook.eu2.make.com/9xmi0l3c0gxomg261wqvc9mr1njt1zja",   // Make 9914877: Materialliste aus dem PV-Konfigurator (liste / ersetzen)
-  MAT_KEY:  "mlk7syrink",
   KATALOG_URL: "https://hook.eu2.make.com/4jc0nue3i98jesk3xvh6gl1xlscqw7gv",   // PV-Katalog (Make 9800213) – Modulmaße für den Montageplan
-  APP_URL:  "https://iliasp572-hue.github.io/baustellen-app/Baustellen-App.html",   // EINZIGE App-Quelle (Make-Links leiten hierher)
-  CODE_ADMIN: "7894",   // voller Zugriff
-  CODE_MIT:   "1234"    // nur freigegebene Kunden
+  APP_URL:  "https://iliasp572-hue.github.io/baustellen-app/Baustellen-App.html"   // EINZIGE App-Quelle (Make-Links leiten hierher)
 };
+/* ===== Anmeldung =====
+   Make prüft den Code gegen die Airtable-Tabelle „App-Zugang“ und gibt ein Tages-Ticket zurück.
+   In dieser Datei stehen KEINE Codes und KEINE Schlüssel mehr. */
+const AUTH = { role:"", tok:"", day:"", mk:"" };
+const heute = () => { const d=new Date(); return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate(); };
+function authLaden(){ try{ const j=JSON.parse(sessionStorage.getItem("bz_auth")||"null"); if(j&&j.role&&j.tok){ Object.assign(AUTH,j); return true; } }catch(e){} return false; }
+function authWeg(){ sessionStorage.removeItem("bz_auth"); sessionStorage.removeItem("bz_code"); sessionStorage.removeItem("bz_access"); AUTH.role=AUTH.tok=AUTH.day=AUTH.mk=""; }
+async function anmelden(code){
+  const fd=new FormData(); fd.append("code",code);
+  const t=await fetch(CONFIG.GET_URL,{method:"POST",body:fd,cache:"no-store"}).then(r=>r.text());
+  let j=null; try{ j=JSON.parse(t); }catch(e){}   /* falscher Code: Make antwortet dann nicht mit JSON */
+  if(!j||j.ok!==1||!j.tok||!(j.role==="Admin"||j.role==="Mitarbeiter")) return false;
+  AUTH.role=j.role; AUTH.tok=j.tok; AUTH.day=heute(); AUTH.mk=(j.cfg&&j.cfg.mk)||"";
+  sessionStorage.setItem("bz_auth",JSON.stringify(AUTH)); sessionStorage.setItem("bz_code",code);
+  return true;
+}
+/* Das Ticket gilt am Ausstellungstag und am Folgetag. Ist es nicht von heute, wird es still erneuert. */
+async function authFrisch(){
+  if(AUTH.tok && AUTH.day===heute()) return true;
+  const c=sessionStorage.getItem("bz_code"); if(!c){ return false; }
+  let ok; try{ ok=await anmelden(c); }catch(e){ return !!AUTH.tok; }   /* kein Netz: altes Ticket weiter nutzen */
+  if(!ok){ authWeg(); location.reload(); }
+  return ok;
+}
+const authQS = () => "r="+encodeURIComponent(AUTH.role)+"&tok="+encodeURIComponent(AUTH.tok);
 const F = {
   siteName:["Name"], siteAddr:["Adresse"], siteStatus:["Status"], siteDate:["Termin"],
   sitePlan:["Belegungsplan"], siteDeal:["HubSpot Deal ID"], siteFrei:["Freigabe Mitarbeiter"], siteFoto:["Foto bestaetigt"],
@@ -355,7 +377,14 @@ function nz(v){ return v===""||v===null||v===undefined?"":Number(v); }
 function buf(b){ return Math.max(2,Math.round(b*0.15)); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function toast(t,bad){ const el=$("#toast"); el.textContent=t; el.className="toast show"+(bad?" bad":""); clearTimeout(el._t); el._t=setTimeout(()=>el.className="toast",2200); }
-function beacon(u){ const f=document.createElement("iframe"); f.style.cssText="display:none"; f.src=u; document.body.appendChild(f); setTimeout(()=>{if(f.parentNode)f.parentNode.removeChild(f);},8000); }
+function beacon(u){
+  if(u.indexOf(CONFIG.SAVE_URL)===0||u.indexOf(CONFIG.DEL_URL)===0){
+    if(AUTH.day!==heute()){ authFrisch().then(ok=>{ if(ok) beaconRoh(u+"&"+authQS()); }); return; }
+    u+="&"+authQS();
+  }
+  beaconRoh(u);
+}
+function beaconRoh(u){ const f=document.createElement("iframe"); f.style.cssText="display:none"; f.src=u; document.body.appendChild(f); setTimeout(()=>{if(f.parentNode)f.parentNode.removeChild(f);},8000); }
 function mapsUrl(addr){ return "https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(addr); }
 const pad2=n=>String(n).padStart(2,"0");
 /* Termin aus Airtable (JJJJ-MM-TT oder ISO mit Uhrzeit) → „Mi, 07.10.2026 · 07:30 Uhr“ */
@@ -400,13 +429,14 @@ function buildCustomers(sites,materials){
 }
 async function fetchAll(){
   if(window.__DATA__){ const d=window.__DATA__; return {sites:recs(d.sites), materials:recs(d.materials)}; }
-  const scoped = state.access==="mit";
+  if(!(await authFrisch())){ authWeg(); location.reload(); throw new Error("Anmeldung abgelaufen"); }
   let sites=null, materials=[], off="";
   for(let i=0;i<60;i++){
-    const p=[]; if(scoped)p.push("scope=mit"); if(off)p.push("offset="+encodeURIComponent(off));
-    const url=CONFIG.GET_URL+(p.length?"?"+p.join("&"):"");
+    const p=[authQS()]; if(off)p.push("offset="+encodeURIComponent(off));
+    const url=CONFIG.GET_URL+"?"+p.join("&");
     const r=await fetch(url,{cache:"no-store"});
     const d=await r.json();
+    if(d&&d.error){ authWeg(); location.reload(); throw new Error("Anmeldung abgelaufen"); }
     if(!sites) sites=recs(d.sites);
     materials=materials.concat(recs(d.materials));
     off=(d.materials&&d.materials.offset)?d.materials.offset:"";
@@ -676,7 +706,7 @@ const MAT_ARTIKEL = ["Schiene 5,85m","Schiene 4,75m","Schiene 3,6m","Schiene 2,4
 async function materiallisteNeu(c){
   const btn=$("#mlNeuBtn"); if(btn) btn.disabled=true;
   try{
-    const r=await fetch(CONFIG.MAT_URL+"?action=liste&key="+CONFIG.MAT_KEY+"&b="+encodeURIComponent(c.id)+"&t="+Date.now(),{cache:"no-store"});
+    const r=await fetch(CONFIG.MAT_URL+"?action=liste&key="+AUTH.mk+"&b="+encodeURIComponent(c.id)+"&t="+Date.now(),{cache:"no-store"});
     const j=await r.json().catch(()=>null);
     if(!j||!j.ok){ alert("Für diese Baustelle ist kein Angebot aus dem PV-Konfigurator verknüpft (oder Make ist nicht erreichbar).\nDie Materialliste gibt es nur für Baustellen, die durch die Unterschrift eines Konfigurator-Angebots entstanden sind."); return; }
     const ml=j.zustand&&j.zustand.materialliste;
@@ -696,7 +726,7 @@ async function materiallisteNeu(c){
       +((ml.warnungen&&ml.warnungen.length)?"\n\n⚠️ Warnungen aus dem Konfigurator:\n"+ml.warnungen.join("\n"):"");
     if(!confirm(txt)) return;
     const fd=new FormData();
-    fd.append("action","ersetzen"); fd.append("key",CONFIG.MAT_KEY); fd.append("b",c.id); fd.append("del",del.join(",")); fd.append("neu",JSON.stringify(neu));
+    fd.append("action","ersetzen"); fd.append("key",AUTH.mk); fd.append("b",c.id); fd.append("del",del.join(",")); fd.append("neu",JSON.stringify(neu));
     const r2=await fetch(CONFIG.MAT_URL,{method:"POST",body:fd});
     const j2=await r2.json().catch(()=>null);
     if(!j2||!j2.ok) throw new Error("Make hat die Übernahme nicht bestätigt");
@@ -961,7 +991,7 @@ function mpPlanOk(p){ return !!(p && p.ml && Array.isArray(p.ml.daecher) && p.ma
 function mpPlanQuelle(p){ return "KI-Erkennung aus „" + (p.datei || "Belegungsplan") + "“ vom " + (p.datum || "?") + (p.modulName ? " · " + p.modulName : "") + " · an der Baustelle gespeichert"; }
 async function mpPlanSpeichern(c, p){
   const fd = new FormData();
-  fd.append("action", "plan_speichern"); fd.append("key", CONFIG.MAT_KEY); fd.append("b", c.id);
+  fd.append("action", "plan_speichern"); fd.append("key", AUTH.mk); fd.append("b", c.id);
   fd.append("plan", JSON.stringify(JSON.stringify(p)));   /* als EIN JSON-Text – Make prüft das und schreibt ihn unverändert ins Feld */
   const t = await fetch(CONFIG.MAT_URL, { method:"POST", body:fd }).then(r => r.text());
   let j = null; try { j = JSON.parse(t); } catch(e) {}
@@ -972,7 +1002,7 @@ async function mpOeffnen(c){
   const box = $("#mpBody"); box.innerHTML = '<div class="mp-info">⏳ Montageplan wird geladen …</div>';
   try {
     let j = null;
-    try { j = await fetch(CONFIG.MAT_URL + "?action=liste&key=" + CONFIG.MAT_KEY + "&b=" + encodeURIComponent(c.id) + "&t=" + Date.now(), { cache:"no-store" }).then(r => r.json()); } catch(e) { j = null; }
+    try { j = await fetch(CONFIG.MAT_URL + "?action=liste&key=" + AUTH.mk + "&b=" + encodeURIComponent(c.id) + "&t=" + Date.now(), { cache:"no-store" }).then(r => r.json()); } catch(e) { j = null; }
     const ml = j && j.ok && j.zustand && j.zustand.materialliste;
     if (ml && (ml.daecher || []).some(d => (d.reihen || []).some(n => n > 0))) {
       let masse = ml.masse || ml.masseHand || null;
@@ -983,7 +1013,7 @@ async function mpOeffnen(c){
     }
     let p = null, ladeFehler = "";
     try {
-      const t = await fetch(CONFIG.MAT_URL + "?action=plan_laden&key=" + CONFIG.MAT_KEY + "&b=" + encodeURIComponent(c.id) + "&t=" + Date.now(), { cache:"no-store" }).then(r => r.text());
+      const t = await fetch(CONFIG.MAT_URL + "?action=plan_laden&key=" + AUTH.mk + "&b=" + encodeURIComponent(c.id) + "&t=" + Date.now(), { cache:"no-store" }).then(r => r.text());
       let pj = null; try { pj = JSON.parse(t); } catch(e) { ladeFehler = "gespeicherter Montageplan ist nicht lesbar"; }
       if (pj && pj.ok === 1) p = pj.plan; else if (pj) ladeFehler = pj.fehler || "keine gültige Antwort";
     } catch(e) { ladeFehler = "keine Verbindung"; }
@@ -1038,14 +1068,14 @@ function mpDrehen(cv, grad){
 const mpPause = ms => new Promise(r => setTimeout(r, ms));
 async function mpKi(cv, aufgerichtet, zeige){
   const job = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10), fd = new FormData();
-  fd.append("action", "starten"); fd.append("key", CONFIG.MAT_KEY); fd.append("job", job); fd.append("gedreht", aufgerichtet ? "1" : "0"); fd.append("bild", cv.toDataURL("image/jpeg", 0.85));
+  fd.append("action", "starten"); fd.append("key", AUTH.mk); fd.append("job", job); fd.append("gedreht", aufgerichtet ? "1" : "0"); fd.append("bild", cv.toDataURL("image/jpeg", 0.85));
   const st = await fetch(CONFIG.MAT_URL, { method:"POST", body:fd }).then(r => r.json());
   if (!st || st.ok !== 1) throw new Error("KI-Auftrag konnte nicht gestartet werden");
   const t0 = Date.now(); await mpPause(8000);
   while (Date.now() - t0 < 240000) {
     zeige(Math.round((Date.now() - t0) / 1000));
     let j = null;
-    try { const txt = await fetch(CONFIG.MAT_URL + "?action=ergebnis&key=" + CONFIG.MAT_KEY + "&job=" + job + "&t=" + Date.now(), { cache:"no-store" }).then(r => r.text());
+    try { const txt = await fetch(CONFIG.MAT_URL + "?action=ergebnis&key=" + AUTH.mk + "&job=" + job + "&t=" + Date.now(), { cache:"no-store" }).then(r => r.text());
           try { j = JSON.parse(txt); } catch(e) { if (txt) throw new Error("KI-Ergebnis war nicht lesbar – bitte nochmal versuchen"); } }
     catch(e) { if (/nicht lesbar/.test(e.message)) throw e; }
     if (j && j.fertig) { if (j.ok !== 1) throw new Error(j.fehler || "KI-Erkennung fehlgeschlagen"); return j.ergebnis; }
@@ -1224,7 +1254,7 @@ $("#sharePop").querySelectorAll("button").forEach(b=>{
 $("#role").querySelectorAll("button").forEach(b=>{ b.onclick=()=>{ state.role=b.dataset.r; $("#role").querySelectorAll("button").forEach(x=>x.classList.toggle("active",x===b)); if($("#detail").style.display==="block") renderDetail(); }; });
 $("#backBtn").onclick=()=>{ $("#detail").style.display="none"; $("#dashboard").classList.remove("hide"); renderDashboard(); };
 $("#reloadBtn").onclick=load;
-$("#logoutBtn").onclick=()=>{ sessionStorage.removeItem("bz_access"); location.reload(); };
+$("#logoutBtn").onclick=()=>{ authWeg(); location.reload(); };
 $("#searchIn").addEventListener("input",e=>{ state.search=e.target.value; $("#searchClear").classList.toggle("hide",!e.target.value); if($("#detail").style.display!=="block") renderDashboard(); });
 $("#searchClear").onclick=()=>{ state.search=""; $("#searchIn").value=""; $("#searchClear").classList.add("hide"); renderDashboard(); };
 
@@ -1240,7 +1270,7 @@ function applyAccessUI(){
 
 /* ===== Versions-Check =====
    Bei jeder Änderung APP_VERSION hier UND in version.json erhöhen (Format JJJJMMTTNN). */
-const APP_VERSION = 2026100502;
+const APP_VERSION = 2026122601;
 let verGeprueft = 0;
 function pruefeVersion(){
   if(Date.now()-verGeprueft<60000) return;
@@ -1257,15 +1287,17 @@ pruefeVersion();
 /* ===== Gate ===== */
 function startApp(access){
   state.access=access; state.role = access==="admin" ? "buero" : "mitarbeiter";
-  sessionStorage.setItem("bz_access",access);
   $("#gate").classList.add("hide"); $("#app").classList.remove("hide");
   applyAccessUI(); load();
 }
-function unlock(){
-  const v=$("#codeIn").value.trim();
-  if(v===CONFIG.CODE_ADMIN){ startApp("admin"); }
-  else if(v===CONFIG.CODE_MIT){ startApp("mit"); }
-  else { $("#codeErr").textContent="Falscher Code."; $("#codeIn").value=""; }
+async function unlock(){
+  const v=$("#codeIn").value.trim(); if(!v) return;
+  const b=$("#codeBtn"); b.disabled=true; $("#codeErr").textContent="Code wird geprüft …";
+  try{
+    if(await anmelden(v)){ $("#codeErr").textContent=""; startApp(AUTH.role==="Admin"?"admin":"mit"); }
+    else { $("#codeErr").textContent="Falscher Code."; $("#codeIn").value=""; }
+  }catch(e){ $("#codeErr").textContent="Keine Verbindung – bitte nochmal versuchen."; }
+  b.disabled=false;
 }
 $("#codeBtn").onclick=unlock;
 $("#codeIn").addEventListener("keydown",e=>{ if(e.key==="Enter") unlock(); });
@@ -1279,7 +1311,8 @@ async function planAnsicht(id){
   const pv=$("#planView"); pv.classList.remove("hide");
   pv.innerHTML='<div class="center"><div><div class="spin"></div>Plan wird geladen …</div></div>';
   try{
-    const d=await fetch(CONFIG.GET_URL,{cache:"no-store"}).then(r=>r.json());
+    const d=await fetch(CONFIG.GET_URL+"?plan="+encodeURIComponent(id),{cache:"no-store"}).then(r=>r.json());
+    if(d&&d.cfg&&d.cfg.mk) AUTH.mk=d.cfg.mk;
     const s=recs(d.sites).find(x=>x.id===id);
     if(!s) throw new Error("Baustelle nicht gefunden");
     const c=buildCustomers([s],[])[0];
@@ -1299,9 +1332,9 @@ async function planAnsicht(id){
 }
 
 const PLAN_ID=new URLSearchParams(location.search).get("plan");
-const saved=sessionStorage.getItem("bz_access");
+sessionStorage.removeItem("bz_access");
 if(PLAN_ID) planAnsicht(PLAN_ID);
-else if(saved==="admin"||saved==="mit") startApp(saved);
+else if(authLaden()) startApp(AUTH.role==="Admin"?"admin":"mit");
 </script>
 </body>
 </html>
