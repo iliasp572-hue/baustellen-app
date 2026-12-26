@@ -331,16 +331,16 @@ const CONFIG = {
 /* ===== Anmeldung =====
    Make prüft den Code gegen die Airtable-Tabelle „App-Zugang“ und gibt ein Tages-Ticket zurück.
    In dieser Datei stehen KEINE Codes und KEINE Schlüssel mehr. */
-const AUTH = { role:"", tok:"", day:"", mk:"" };
+const AUTH = { role:"", tok:"", day:"", mk:"", kk:"" };
 const heute = () => { const d=new Date(); return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate(); };
-function authLaden(){ try{ const j=JSON.parse(sessionStorage.getItem("bz_auth")||"null"); if(j&&j.role&&j.tok){ Object.assign(AUTH,j); return true; } }catch(e){} return false; }
-function authWeg(){ sessionStorage.removeItem("bz_auth"); sessionStorage.removeItem("bz_code"); sessionStorage.removeItem("bz_access"); AUTH.role=AUTH.tok=AUTH.day=AUTH.mk=""; }
+function authLaden(){ try{ const j=JSON.parse(sessionStorage.getItem("bz_auth")||"null"); if(j&&j.role&&j.tok){ Object.assign(AUTH,j); if(!AUTH.kk) AUTH.day=""; return true; } }catch(e){} return false; }
+function authWeg(){ sessionStorage.removeItem("bz_auth"); sessionStorage.removeItem("bz_code"); sessionStorage.removeItem("bz_access"); AUTH.role=AUTH.tok=AUTH.day=AUTH.mk=AUTH.kk=""; }
 async function anmelden(code){
   const fd=new FormData(); fd.append("code",code);
   const t=await fetch(CONFIG.GET_URL,{method:"POST",body:fd,cache:"no-store"}).then(r=>r.text());
   let j=null; try{ j=JSON.parse(t); }catch(e){}   /* falscher Code: Make antwortet dann nicht mit JSON */
   if(!j||j.ok!==1||!j.tok||!(j.role==="Admin"||j.role==="Mitarbeiter")) return false;
-  AUTH.role=j.role; AUTH.tok=j.tok; AUTH.day=heute(); AUTH.mk=(j.cfg&&j.cfg.mk)||"";
+  AUTH.role=j.role; AUTH.tok=j.tok; AUTH.day=heute(); AUTH.mk=(j.cfg&&j.cfg.mk)||""; AUTH.kk=(j.cfg&&j.cfg.kk)||"";
   sessionStorage.setItem("bz_auth",JSON.stringify(AUTH)); sessionStorage.setItem("bz_code",code);
   return true;
 }
@@ -803,7 +803,7 @@ function mpMasseAusKatalog(a){
 let MP_KATALOG = null;
 async function mpKatalog(){
   if (MP_KATALOG) return MP_KATALOG;
-  const r = await fetch(CONFIG.KATALOG_URL, { cache:"no-store" });
+  const r = await fetch(CONFIG.KATALOG_URL + "?key=" + encodeURIComponent(AUTH.kk), { cache:"no-store" });
   const j = await r.json();
   MP_KATALOG = ((j && j.katalog && j.katalog.records) || []).map(x => { const f = x.fields || {};
     return { id:x.id, name:f.fldZKRshSWTobcpm0 || "", kat:f.fldYWDj11G2im36KU || "", langtext:f.fldL9BQpZiZ8HIpjF || "" }; });
@@ -1270,7 +1270,7 @@ function applyAccessUI(){
 
 /* ===== Versions-Check =====
    Bei jeder Änderung APP_VERSION hier UND in version.json erhöhen (Format JJJJMMTTNN). */
-const APP_VERSION = 2026122601;
+const APP_VERSION = 2026122602;
 let verGeprueft = 0;
 function pruefeVersion(){
   if(Date.now()-verGeprueft<60000) return;
@@ -1312,7 +1312,7 @@ async function planAnsicht(id){
   pv.innerHTML='<div class="center"><div><div class="spin"></div>Plan wird geladen …</div></div>';
   try{
     const d=await fetch(CONFIG.GET_URL+"?plan="+encodeURIComponent(id),{cache:"no-store"}).then(r=>r.json());
-    if(d&&d.cfg&&d.cfg.mk) AUTH.mk=d.cfg.mk;
+    if(d&&d.cfg){ AUTH.mk=d.cfg.mk||""; AUTH.kk=d.cfg.kk||""; }
     const s=recs(d.sites).find(x=>x.id===id);
     if(!s) throw new Error("Baustelle nicht gefunden");
     const c=buildCustomers([s],[])[0];

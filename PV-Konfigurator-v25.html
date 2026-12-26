@@ -428,11 +428,12 @@ tr.altrow td{color:#7A4A00;background:#FFF9EC}
 const CONFIG = {
   DATEN:   "https://hook.eu2.make.com/4jc0nue3i98jesk3xvh6gl1xlscqw7gv",
   ANGEBOT: "https://hook.eu2.make.com/ij7w4hu2fg4mwssit53d6a2mangbb7c7",
-  KEY:     "pvk9syrink",
+  KEY:     "",          /* kommt nach der Anmeldung von Make */
+  LOGIN:   "https://hook.eu2.make.com/9gj1j5y1ep3zfgyww8mj60pon4lbuhfd",
   PHOTON:  "https://photon.komoot.io/api/",
-  GENERATOR: "https://hook.eu2.make.com/7lf2c7kveam2pt65e9nx5gthdzrgq99g?key=dg7k3syrink",
+  GENERATOR: "https://hook.eu2.make.com/7lf2c7kveam2pt65e9nx5gthdzrgq99g",
   MATERIAL: "https://hook.eu2.make.com/9xmi0l3c0gxomg261wqvc9mr1njt1zja",   /* v21: Make 9914877 Materialliste (KI + Packliste) */
-  MKEY:    "mlk7syrink",
+  MKEY:    "",
   BIAS:    { lat: 50.0, lon: 8.8 }          /* Rhein-Main */
 };
 
@@ -984,7 +985,7 @@ $("suche").addEventListener("input", () => {
   if (q.length < 2) { $("treffer").innerHTML = ""; return; }
   sucheTimer = setTimeout(() => {
     $("treffer").innerHTML = '<div class="klein">Suche …</div>';
-    fetch(CONFIG.ANGEBOT + "?mode=search&q=" + encodeURIComponent(q), {cache:"no-store"})
+    fetch(CONFIG.ANGEBOT + "?mode=search&key=" + encodeURIComponent(CONFIG.KEY) + "&q=" + encodeURIComponent(q), {cache:"no-store"})
       .then(r => r.json())
       .then(j => {
         const res = (j && j.results) || [];
@@ -1017,7 +1018,7 @@ $("treffer").addEventListener("click", e => {
 function dealsLaden(cid){
   const s = $("dealId");
   s.innerHTML = '<option value="">Neuer Deal wird angelegt</option>';
-  fetch(CONFIG.ANGEBOT + "?mode=deals&cid=" + encodeURIComponent(cid), {cache:"no-store"})
+  fetch(CONFIG.ANGEBOT + "?mode=deals&key=" + encodeURIComponent(CONFIG.KEY) + "&cid=" + encodeURIComponent(cid), {cache:"no-store"})
     .then(r => r.json())
     .then(j => {
       ((j && j.results) || []).forEach(d => {
@@ -2178,8 +2179,50 @@ async function planAuswerten(file){
   } finally { btn.disabled = false; }
 }
 
-laden();
-angeboteLaden();
+
+/* ===== Anmeldung (26.12.2026) =====
+   In dieser Datei stehen keine Schlüssel mehr. Make prüft den Zugangscode (Airtable-Tabelle „App-Zugang“,
+   Rolle Admin) und gibt die Schlüssel für Angebot, Katalog, Materialliste und Datenblatt-Generator zurück. */
+async function pvAnmelden(code){
+  const fd = new FormData(); fd.append("code", code);
+  const t = await fetch(CONFIG.LOGIN, { method:"POST", body:fd, cache:"no-store" }).then(r => r.text());
+  let j = null; try { j = JSON.parse(t); } catch(e) {}
+  if (!j || j.ok !== 1 || j.role !== "Admin" || !j.cfg || !j.cfg.pk) return false;
+  CONFIG.KEY = j.cfg.pk; CONFIG.MKEY = j.cfg.mk || "";
+  CONFIG.DATEN = CONFIG.DATEN.split("?")[0] + "?key=" + encodeURIComponent(j.cfg.kk || "");
+  CONFIG.GENERATOR = CONFIG.GENERATOR.split("?")[0] + "?key=" + encodeURIComponent(j.cfg.dk || "");
+  return true;
+}
+function pvStart(){ laden(); angeboteLaden(); }
+function pvGate(meldung){
+  const g = document.createElement("div"); g.id = "pvGate";
+  g.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.92);display:flex;align-items:center;justify-content:center;padding:20px;font-family:inherit";
+  g.innerHTML = '<div style="background:#fff;color:#0f172a;border-radius:16px;padding:26px 24px;max-width:340px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4)">'
+    + '<div style="font-size:20px;font-weight:600;margin-bottom:6px">PV-Konfigurator</div>'
+    + '<div style="font-size:14px;color:#475569;margin-bottom:16px">Bitte <b style="color:#b45309">Admin-Code</b> eingeben</div>'
+    + '<input id="pvCode" type="tel" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="••••••••" style="width:100%;box-sizing:border-box;text-align:center;font-size:22px;letter-spacing:5px;padding:12px;border:1px solid #cbd5e1;border-radius:11px">'
+    + '<button id="pvCodeBtn" type="button" style="width:100%;margin-top:12px;padding:12px;border:0;border-radius:11px;background:#0284c7;color:#fff;font-size:16px;font-weight:600;cursor:pointer">Anmelden</button>'
+    + '<div id="pvCodeErr" style="min-height:20px;margin-top:10px;font-size:14px;font-weight:600;color:#dc2626"></div></div>';
+  document.body.appendChild(g);
+  const inp = g.querySelector("#pvCode"), btn = g.querySelector("#pvCodeBtn"), err = g.querySelector("#pvCodeErr");
+  err.textContent = meldung || "";
+  async function los(){
+    const v = inp.value.trim(); if (!v) return;
+    btn.disabled = true; err.style.color = "#475569"; err.textContent = "Code wird geprüft …";
+    try {
+      if (await pvAnmelden(v)) { try { localStorage.setItem("pv_code", v); } catch(e) {} g.remove(); pvStart(); return; }
+      err.style.color = "#dc2626"; err.textContent = "Falscher Code oder kein Admin-Code."; inp.value = "";
+    } catch(e) { err.style.color = "#dc2626"; err.textContent = "Keine Verbindung – bitte nochmal versuchen."; }
+    btn.disabled = false;
+  }
+  btn.onclick = los; inp.addEventListener("keydown", e => { if (e.key === "Enter") los(); }); inp.focus();
+}
+(async function(){
+  let code = ""; try { code = localStorage.getItem("pv_code") || ""; } catch(e) {}
+  if (!code) return pvGate("");
+  try { if (await pvAnmelden(code)) return pvStart(); try { localStorage.removeItem("pv_code"); } catch(e) {} pvGate("Code ist nicht mehr gültig."); }
+  catch(e) { pvGate("Keine Verbindung – bitte nochmal versuchen."); }
+})();
 </script>
 </body>
 </html>
